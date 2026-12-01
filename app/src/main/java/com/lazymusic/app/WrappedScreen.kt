@@ -210,7 +210,7 @@ fun WrappedScreen(s: Wrapped.Summary, onPlay: (List<Track>) -> Unit, onClose: ()
     }
 }
 
-/** Карточка на «Главной»: в сезон итогов, над «Продолжить». */
+/** Карточка на «Главной»: в сезон итогов, над «Продолжить». Прослушиваний мало — говорит, сколько ещё. */
 @Composable
 fun WrappedCard(s: Wrapped.Summary, onOpen: () -> Unit) {
     Row(
@@ -219,7 +219,7 @@ fun WrappedCard(s: Wrapped.Summary, onOpen: () -> Unit) {
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(INTRO_BRUSH)
-            .clickable(onClick = onOpen)
+            .clickable(enabled = s.enough, onClick = onOpen)
             .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -230,13 +230,14 @@ fun WrappedCard(s: Wrapped.Summary, onOpen: () -> Unit) {
                 color = Color.White
             )
             Text(
-                tr("Что и сколько вы слушали за год"),
+                if (s.enough) tr("Что и сколько вы слушали за год")
+                else tr("Послушайте ещё {N треков}, и итоги откроются", "N треков" to trackCount(s.missing)),
                 style = TextStyle(fontFamily = Fonts.text, fontSize = 14.sp),
                 color = Color.White.copy(alpha = 0.85f)
             )
         }
         LazyBars(active = true, height = 44.dp)
-        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+        if (s.enough) Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
     }
 }
 

@@ -973,6 +973,9 @@ class MainActivity : ComponentActivity() {
 
         // Кэш мог пополниться, пока играли или качали
         LaunchedEffect(host.current?.id, Downloads.version) { refreshCache() }
+        // Доиграл трек — итогам могло хватить прослушиваний; ждать выхода
+        // на экран ([onStart]) незачем
+        LaunchedEffect(host.current?.id) { refreshWrapped() }
 
         // Заиграло другое — «Недавнее» и «Продолжить» показывают его, как на ПК
         LaunchedEffect(host.current?.id) { recent = Settings.recentTracks() }

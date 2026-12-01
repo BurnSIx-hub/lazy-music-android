@@ -53,9 +53,24 @@ object Listening {
         private set
 
     @Synchronized
-    private fun data(context: Context): JSONObject = data ?: runCatching {
-        JSONObject(File(context.filesDir, FILE).readText())
-    }.getOrElse { JSONObject().put("v", 1).put("years", JSONObject()) }.also { data = it }
+    private fun data(context: Context): JSONObject = data ?: read(context).also { data = it }
+
+    private fun read(context: Context): JSONObject {
+        val file = File(context.filesDir, FILE)
+        val empty = JSONObject().put("v", 1).put("years", JSONObject())
+        if (!file.exists()) return empty
+        return runCatching { JSONObject(file.readText()).also { it.getJSONObject("years") } }.getOrElse {
+            // Битый не затираем молча: вдруг счёт можно спасти руками
+            Diag.w("сводка прослушиваний не прочиталась, отложена: ${Diag.chain(it)}")
+            file.renameTo(File(context.filesDir, "$FILE.bad"))
+            empty
+        }
+    }
+
+    /** Свой год, без присланного компьютером; копией. */
+    @Synchronized
+    fun ownYear(context: Context, year: Int): JSONObject? =
+        data(context).getJSONObject("years").optJSONObject(year.toString())?.let { JSONObject(it.toString()) }
 
     /** Своя сводка целиком — копией: компьютеру её шлют из другого потока. */
     @Synchronized

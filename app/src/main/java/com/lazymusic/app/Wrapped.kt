@@ -60,6 +60,9 @@ object Wrapped {
         val topMonth: Int
     ) {
         val enough get() = plays >= MIN_PLAYS
+
+        /** Сколько прослушиваний не хватает до итогов. */
+        val missing get() = (MIN_PLAYS - plays).coerceAtLeast(0)
     }
 
     /** За какой год итоги сейчас: декабрь — этот, январь — прошлый, иначе никакой. */
@@ -69,11 +72,19 @@ object Wrapped {
         else -> null
     }
 
-    /** Итоги на сейчас — если пора и есть что показать. */
+    /** Итоги на сейчас — если пора. */
     fun ready(context: Context, today: LocalDate = LocalDate.now()): Summary? {
         val year = season(today) ?: return null
-        return of(context, year, today)?.takeIf { it.enough }
+        return card(Listening.year(context, year), year, today)
     }
+
+    /**
+     * Итоги для карточки. Прослушиваний мало — в декабре карточка всё равно
+     * есть и говорит, сколько ещё послушать: без неё друг пользователя решил,
+     * что итогов ему не сделали (2026-12-01). В январе год уже не дослушать.
+     */
+    fun card(y: JSONObject?, year: Int, today: LocalDate): Summary? =
+        summary(y ?: JSONObject(), year, today).takeIf { it.enough || today.year == year }
 
     /** Итоги года, как есть, без проверки сезона; ничего не слушали — null. */
     fun of(context: Context, year: Int, today: LocalDate = LocalDate.now()): Summary? =

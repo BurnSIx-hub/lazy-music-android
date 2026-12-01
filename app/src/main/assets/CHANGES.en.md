@@ -4,6 +4,10 @@ English version of CHANGES.md: the "What's new?" card shows it when the app
 is in English. Same versions, same order; a version missing here falls back
 to the Russian section.
 
+## 1.15.3
+
+- Your year in music now shows all December: if you haven’t listened much, the card tells how many tracks are left
+
 ## 1.15.2
 
 - Added track length to search, playlists and the queue

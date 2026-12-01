@@ -70,6 +70,21 @@ object Diag {
             .joinToString(" <- ")
             .take(limit)
 
+    /** Строка для выгрузки журнала: сколько засчитано и есть ли карточка. */
+    private fun wrapped(context: Context, today: java.time.LocalDate = java.time.LocalDate.now()): String = runCatching {
+        val year = Wrapped.season(today) ?: today.year
+        val all = Wrapped.summary(Listening.year(context, year) ?: org.json.JSONObject(), year, today)
+        val own = Wrapped.summary(Listening.ownYear(context, year) ?: org.json.JSONObject(), year, today)
+        val why = when {
+            Wrapped.season(today) == null -> "нет, не сезон"
+            all.enough -> "есть"
+            Wrapped.ready(context, today) != null -> "есть, ждёт ещё ${all.missing}"
+            else -> "нет, мало прослушиваний"
+        }
+        "Итоги $year: прослушиваний ${all.plays} (здесь ${own.plays}), минут ${all.minutes} (здесь ${own.minutes}), " +
+            "дней с музыкой ${all.days}, счёт с ${all.daily.keys.minOrNull() ?: "—"}, сегодня $today, карточка: $why"
+    }.getOrElse { "Итоги не посчитались: ${chain(it)}" }
+
     /**
      * Журнал одним файлом — отправить разработчику кнопкой в настройках
      * (просьба 2026-10-18: жалобы знакомой приходят снимками экрана, а
@@ -98,6 +113,7 @@ object Diag {
                 if (Settings.offlineOnMobile) "да" else "нет"
         )
         for ((name, done) in Offline.progress(context)) out.appendLine("  «$name» — скачано $done")
+        out.appendLine(wrapped(context))
         out.appendLine("Плейлисты:")
         for (name in Settings.playlistNames()) {
             out.appendLine("  «$name» — ${Settings.playlist(name).size}")

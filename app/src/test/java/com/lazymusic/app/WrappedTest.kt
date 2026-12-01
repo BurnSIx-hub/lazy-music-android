@@ -42,6 +42,21 @@ class WrappedTest {
     }
 
     @Test
+    fun cardWaitsInDecember() {
+        val few = year(mapOf("2026-11-30" to 300.0), mapOf("x" to Triple("Кино", 3, 300.0)))
+        val dec = LocalDate.of(2026, 12, 1)
+        // Мало или совсем ничего — в декабре карточка ждёт
+        assertEquals(7, Wrapped.card(few, 2026, dec)?.missing)
+        assertEquals(10, Wrapped.card(null, 2026, dec)?.missing)
+        assertFalse(Wrapped.card(few, 2026, dec)!!.enough)
+        // В январе прошлый год уже не дослушать
+        assertNull(Wrapped.card(few, 2026, LocalDate.of(2027, 1, 5)))
+        val many = year(mapOf("2026-11-30" to 3000.0), mapOf("x" to Triple("Кино", 30, 3000.0)))
+        assertEquals(0, Wrapped.card(many, 2026, dec)?.missing)
+        assertTrue(Wrapped.card(many, 2026, LocalDate.of(2027, 1, 5))!!.enough)
+    }
+
+    @Test
     fun summary() {
         val y = year(
             days = mapOf(
