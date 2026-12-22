@@ -201,10 +201,12 @@ class YandexImportTest {
     @Test
     fun outages() = runBlocking {
         val flaky = item("Кто-то", "Что-то")
-        ImportMatch.matchBatch(listOf(flaky)) { urls, _ ->
+        val whole = runCatching { ImportMatch.matchBatch(listOf(flaky)) { urls, _ ->
             if (urls[0].startsWith("ytsearch")) throw IOException("сеть пропала")
             listOf(Radio.Row("jjjjjjjjjjj", "Совсем другое", "", "Кто-то - Что-то - songs"))
-        }
+        } }.isFailure
+        // Заход впустую — наверху должны узнать и сделать передышку
+        assertTrue(whole)
         assertEquals("сеть пропала на второй попытке — трек ждёт", State.WAIT, flaky.state)
 
         val threw = runCatching { ImportMatch.matchBatch(listOf(item("a", "b"))) { _, _ -> throw IOException("нет сети") } }.isFailure

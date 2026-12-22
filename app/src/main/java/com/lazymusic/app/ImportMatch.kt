@@ -186,6 +186,8 @@ object ImportMatch {
         } catch (t: Throwable) {
             // Сеть пропала посреди захода — это не «не нашлось»: в очередь заново
             second.forEach { it.state = State.WAIT }
+            // Заход впустую — пусть решают наверху, когда пробовать снова
+            if (second.size == items.size) throw t
             return
         }
         for (item in second) {

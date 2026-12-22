@@ -378,6 +378,8 @@ object Stash {
     fun count(context: Context): Int = files(context).size
 
     fun trim(context: Context) {
+        // Недокачанное: качали, да приложение закрыли
+        dir(context).listFiles()?.filter { it.name.endsWith(".part") && System.currentTimeMillis() - it.lastModified() > 3_600_000L }?.forEach { it.delete() }
         val limit = Settings.stashMb.toLong() * 1024 * 1024
         var total = sizeBytes(context)
         if (total <= limit) return

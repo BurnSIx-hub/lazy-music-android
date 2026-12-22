@@ -1,5 +1,7 @@
 package com.lazymusic.app
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -151,13 +153,14 @@ private val TG_NICK = Regex("""(?<![\w@])@([A-Za-z][A-Za-z0-9_]{4,31})\b""")
 /** Строка с выключателем справа и пояснением под названием. */
 @Composable
 fun SwitchRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    // Нажимается вся строка, и читалка экрана называет выключатель по имени
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)) {
         Column(Modifier.weight(1f)) {
             Text(title)
             if (!hint.isNullOrBlank()) SmallHint(hint)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -200,7 +203,8 @@ fun UpdatesSection(activity: Activity) {
             Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text(tr("Доступна {версия}", "версия" to f.version), style = MaterialTheme.typography.titleSmall)
-                    if (f.notes.isNotBlank()) SmallHint(f.notes)
+                    val notes = if (Lang.english && f.notesEn.isNotBlank()) f.notesEn else f.notes
+                    if (notes.isNotBlank()) SmallHint(notes)
                 }
             }
         }

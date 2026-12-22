@@ -232,6 +232,12 @@ object Listening {
         /** Новый трек или тот же по кругу (повтор) — новое проигрывание. */
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             flush()
+            // Трек поправили в «Мастерской» на ходу ([Edits.remark]) — прослушивание то же
+            if (Edits.marking) return
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED && mediaItem?.mediaId == item?.mediaId) {
+                item = mediaItem
+                return
+            }
             item = mediaItem
             heard = 0
             counted = false

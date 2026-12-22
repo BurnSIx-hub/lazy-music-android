@@ -32,8 +32,8 @@ fun plainText(text: String): String {
     return ENTITY.replace(text) { m ->
         val e = m.groupValues[1]
         when {
-            e.startsWith("#x") || e.startsWith("#X") -> e.drop(2).toIntOrNull(16)?.let { String(Character.toChars(it)) }
-            e.startsWith("#") -> e.drop(1).toIntOrNull()?.let { String(Character.toChars(it)) }
+            e.startsWith("#x") || e.startsWith("#X") -> e.drop(2).toIntOrNull(16)?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) }
+            e.startsWith("#") -> e.drop(1).toIntOrNull()?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) }
             else -> NAMED[e.lowercase()]
         } ?: m.value
     }
@@ -48,7 +48,7 @@ data class Track(
     /** Обратное к [MediaItem.toTrack]: всё, что там читается, кладётся здесь. */
     fun toMediaItem(): MediaItem = also(Stash::note).let { MediaItem.Builder() }
         .setMediaId(id)
-        .setUri("${YtDataSource.SCHEME}:$id")
+        .setUri(Edits.uriOf(id))
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)

@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -71,17 +72,21 @@ object Lyrics {
     suspend fun find(context: Context, track: Track, durationMs: Long): Found? = withContext(Dispatchers.IO) {
         val file = File(dir(context), "${track.id}.json")
         cached(file)?.let { return@withContext it.getOrNull() }
-        val found = fetch(track, durationMs / 1000.0)
-        remember(file, found)
+        val (found, sure) = fetch(track, durationMs / 1000.0)
+        // Кто-то не ответил (нет сети) — «не нашлось» на неделю не запоминаем
+        if (sure || found?.synced == true) remember(file, found)
         found
     }
 
-    private suspend fun fetch(track: Track, durationS: Double): Found? = coroutineScope {
-        val lr = async { runCatching { lrclib(track.title, track.artist, durationS) }.getOrNull() }
-        val yt = async { runCatching { youtube(track.id) }.getOrNull() }
-        val fromBase = lr.await()
-        val fromYt = yt.await()
-        when {
+    /** Текст и ответили ли оба источника. */
+    private suspend fun fetch(track: Track, durationS: Double): Pair<Found?, Boolean> = coroutineScope {
+        val lr = async { runCatching { lrclib(track.title, track.artist, durationS) } }
+        val yt = async { runCatching { youtube(track.id) } }
+        val base = lr.await()
+        val tube = yt.await()
+        val fromBase = base.getOrNull()
+        val fromYt = tube.getOrNull()
+        val best = when {
             // База говорит «без слов», а у YouTube Music текст есть — верим тексту
             fromBase?.instrumental == true -> fromYt ?: fromBase
             // Разметка — только если это та же песня: без исполнителя легко
@@ -89,6 +94,7 @@ object Lyrics {
             fromBase?.synced == true && (fromYt == null || agree(fromBase, fromYt)) -> fromBase
             else -> fromYt ?: fromBase
         }
+        best to (base.isSuccess && tube.isSuccess)
     }
 
     /** Два текста об одной песне: хотя бы треть строк совпадает. */
@@ -305,6 +311,7 @@ object Lyrics {
         }
         return try {
             if (body != null) conn.outputStream.use { it.write(body.toByteArray()) }
+            if (conn.responseCode == 429 || conn.responseCode >= 500) throw IOException("ответ ${conn.responseCode}")
             if (conn.responseCode !in 200..299) null
             else conn.inputStream.bufferedReader().use { it.readText() }
         } finally {

@@ -78,6 +78,7 @@ object Import {
 
     private fun one(file: File): Int {
         val root = JSONObject(file.readText())
+        if (listOf("playlists", "tracks", "names").none(root::has)) throw java.io.IOException("не наш файл")
         // Файл может содержать и набор списков, и один-единственный
         val lists = root.optJSONArray("playlists") ?: JSONArray().put(root)
 

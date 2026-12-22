@@ -148,9 +148,9 @@ object Yandex {
         val r = get(API + path)
         when (r.status) {
             200 -> Unit
-            451 -> throw Failure(Why.REGION, "Яндекс Музыка недоступна с этого адреса")
-            404 -> throw Failure(Why.MISSING, "Плейлист не найден или закрыт")
-            else -> throw Failure(Why.HTTP, "Яндекс ответил ${r.status}")
+            451 -> throw Failure(Why.REGION, tr("Яндекс Музыка недоступна с этого адреса"))
+            404 -> throw Failure(Why.MISSING, tr("Плейлист не найден или закрыт"))
+            else -> throw Failure(Why.HTTP, tr("Яндекс ответил {код ответа}", "код ответа" to r.status))
         }
         val data = runCatching { JSONObject(r.body) }.getOrNull() ?: throw format()
         if (!data.has("result")) throw format()
@@ -184,6 +184,6 @@ object Yandex {
                 conn.disconnect()
             }
         }
-        throw last ?: IOException("Яндекс не ответил")
+        throw last ?: IOException(tr("Яндекс не ответил"))
     }
 }

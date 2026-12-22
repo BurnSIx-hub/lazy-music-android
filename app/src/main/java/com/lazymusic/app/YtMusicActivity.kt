@@ -1,5 +1,6 @@
 package com.lazymusic.app
 
+import androidx.activity.enableEdgeToEdge
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.ViewGroup
@@ -145,6 +146,7 @@ class YtMusicActivity : ComponentActivity() {
     private val listUrl get() = "https://music.youtube.com/playlist?list=$LIKED"
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             LazyMusicTheme {
@@ -178,7 +180,9 @@ class YtMusicActivity : ComponentActivity() {
                 // «Назад» сначала листает страницы браузера и только потом закрывает экран
                 BackHandler {
                     val view = web
-                    if (view != null && view.canGoBack() && stage != Stage.DONE) view.goBack() else finish()
+                    // Идёт сбор — бросаем его, а страницу не трогаем
+                    if (stage == Stage.WORKING) work?.cancel()
+                    else if (view != null && view.canGoBack() && stage != Stage.DONE) view.goBack() else finish()
                 }
             }
         }
@@ -232,6 +236,15 @@ class YtMusicActivity : ComponentActivity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
         view.webViewClient = object : WebViewClient() {
+            // Системе не хватило памяти на страницу: без ответа она закрыла бы
+            // приложение целиком, вместе с музыкой
+            override fun onRenderProcessGone(v: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                Diag.w("YouTube Music: страницу закрыла система")
+                web = null
+                finish()
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                 // Вложенные рамки страницы не трогаем — следим только за тем,
                 // куда уходит она сама
@@ -360,9 +373,7 @@ class YtMusicActivity : ComponentActivity() {
                             gone++
                             continue
                         }
-                        // Русский YouTube Music склеивает исполнителей союзом
-                        // «и» — это его оформление, а не часть имён
-                        val artist = row.optString(2).trim().replace(" и ", " & ")
+                        val artist = row.optString(2).trim()
                         val title = row.optString(1).trim()
                             .takeIf { name -> name.any { it.isLetterOrDigit() } }
                             ?: artist.ifBlank { id }
@@ -458,10 +469,12 @@ class YtMusicActivity : ComponentActivity() {
      */
     private fun extractJs(from: Int, to: Int) = """
         (function (a, b) {
+          // Русский YouTube Music склеивает исполнителей отдельным куском « и » —
+          // это его оформление; «и» внутри куска — часть имени («Король и Шут»)
           function runs(col) {
             try {
               return col.musicResponsiveListItemFlexColumnRenderer.text.runs
-                .map(function (r) { return r.text; }).join('');
+                .map(function (r) { return r.text === ' и ' ? ' & ' : r.text; }).join('');
             } catch (e) { return ''; }
           }
           var rows = Array.prototype.slice.call(document.querySelectorAll('$ROW'), a, b);

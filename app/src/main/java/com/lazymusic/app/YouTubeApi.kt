@@ -56,7 +56,8 @@ object YouTubeApi {
             }
             pageToken = json.optString("nextPageToken")
         } while (pageToken.isNotEmpty())
-        out
+        // Один ролик в плейлисте бывает дважды, а строки списка — по номерам
+        out.distinctBy { it.id }
     }
 
     /** Название плейлиста — чтобы было чем подписать очередь. */
@@ -150,7 +151,7 @@ object YouTubeApi {
     // ── Внутреннее ───────────────────────────────────────────────────────────
 
     private fun requireKey(): String = Settings.apiKey.ifBlank {
-        throw IOException("не задан ключ YouTube Data API")
+        throw IOException(tr("не задан ключ YouTube Data API"))
     }
 
     private fun thumbnail(snippet: JSONObject): String? {
@@ -204,9 +205,9 @@ object YouTubeApi {
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             val json = runCatching { JSONObject(body.ifBlank { "{}" }) }.getOrElse { JSONObject() }
             json.optJSONObject("error")?.let { err ->
-                throw ApiError(err.optString("message").ifBlank { "YouTube API ответил $code" })
+                throw ApiError(err.optString("message").ifBlank { tr("YouTube API ответил {код ответа}", "код ответа" to code) })
             }
-            if (code !in 200..299) throw ApiError("YouTube API ответил $code")
+            if (code !in 200..299) throw ApiError(tr("YouTube API ответил {код ответа}", "код ответа" to code))
             return json
         } finally {
             conn.disconnect()

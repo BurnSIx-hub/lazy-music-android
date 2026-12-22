@@ -201,9 +201,12 @@ object Settings {
      * Заменяет библиотеку сведённой с компьютера. Порядок списков — как
      * пришёл. О правке никому не говорит: сводить это обратно незачем.
      *
-     * @return true, если что-то действительно поменялось
+     * @param at ревизия, с которой сводили: с тех пор поправили — не трогаем
+     * @return true, если что-то действительно поменялось; null — поправили
      */
-    fun replaceLibrary(lib: JSONObject): Boolean {
+    @Synchronized
+    fun replaceLibrary(lib: JSONObject, at: Long): Boolean? {
+        if (libraryRevision != at) return null
         val next = JSONObject()
         val lists = lib.optJSONArray("playlists") ?: JSONArray()
         for (i in 0 until lists.length()) {
@@ -212,10 +215,11 @@ object Settings {
             if (name.isEmpty() || next.has(name)) continue
             val src = p.optJSONArray("tracks") ?: JSONArray()
             val tracks = JSONArray()
+            val seen = HashSet<String>()
             for (j in 0 until src.length()) {
                 val t = src.optJSONObject(j) ?: continue
                 val id = t.optString("id")
-                if (id.isBlank()) continue
+                if (id.isBlank() || !seen.add(id)) continue
                 tracks.put(
                     JSONObject()
                         .put("id", id)
@@ -233,6 +237,7 @@ object Settings {
             .putString(KEY_RENAMES, names.toString())
             .apply()
         libraryRevision++
+        Offline.libraryChanged()
         return true
     }
 
@@ -240,8 +245,18 @@ object Settings {
 
     /** Своё название трека, если задано. Названия с YouTube бывают нечитаемы. */
     fun trackName(videoId: String): String? =
-        renames().optString(videoId).takeIf { it.isNotBlank() }
+        names().optString(videoId).takeIf { it.isNotBlank() }
 
+    /** Разобранные названия: спрашивают их на каждый трек, а списки бывают в тысячи. */
+    @Volatile private var parsed: Pair<String, JSONObject>? = null
+
+    private fun names(): JSONObject {
+        val raw = prefs.getString(KEY_RENAMES, "{}").orEmpty()
+        parsed?.let { (text, map) -> if (text == raw) return map }
+        return renames().also { parsed = raw to it }
+    }
+
+    @Synchronized
     fun rename(videoId: String, name: String?) {
         val all = renames()
         if (name.isNullOrBlank()) all.remove(videoId) else all.put(videoId, name.trim())
@@ -263,6 +278,7 @@ object Settings {
 
     fun playlist(name: String): List<Track> = raw().optJSONArray(name).tracks()
 
+    @Synchronized
     fun createPlaylist(name: String): Boolean {
         val clean = name.trim()
         if (clean.isEmpty()) return false
@@ -274,6 +290,7 @@ object Settings {
         return true
     }
 
+    @Synchronized
     fun deletePlaylist(name: String) {
         val all = raw()
         val size = all.optJSONArray(name)?.length() ?: 0
@@ -289,6 +306,7 @@ object Settings {
      *
      * @return false, если трек в списке уже был — тогда ничего не меняем.
      */
+    @Synchronized
     fun addToPlaylist(name: String, track: Track): Boolean {
         val all = raw()
         val old = all.optJSONArray(name) ?: JSONArray()
@@ -317,6 +335,7 @@ object Settings {
      *
      * @return сколько треков действительно добавилось
      */
+    @Synchronized
     fun addManyToPlaylist(name: String, tracks: List<Track>): Int {
         if (tracks.isEmpty()) return 0
         val all = raw()
@@ -347,6 +366,7 @@ object Settings {
      *
      * @return сколько треков действительно добавилось
      */
+    @Synchronized
     fun prependToPlaylist(name: String, tracks: List<Track>): Int {
         if (tracks.isEmpty()) return 0
         val all = raw()
@@ -372,6 +392,7 @@ object Settings {
         return added
     }
 
+    @Synchronized
     fun removeFromPlaylist(name: String, videoId: String) {
         val all = raw()
         val arr = all.optJSONArray(name) ?: return
@@ -413,6 +434,7 @@ object Settings {
      * Кладёт трек на место `at` — для «Отменить» у дизлайка: трек
      * возвращается в понравившееся туда же, откуда ушёл.
      */
+    @Synchronized
     fun insertIntoPlaylist(name: String, track: Track, at: Int) {
         val all = raw()
         val old = all.optJSONArray(name) ?: JSONArray()
@@ -436,6 +458,7 @@ object Settings {
      * Яндексе. Места считаются по очереди, с учётом уже вставленных; уже
      * лежащие в списке треки пропускаются.
      */
+    @Synchronized
     fun insertManyIntoPlaylist(name: String, placed: List<Pair<Track, Int>>) {
         if (placed.isEmpty()) return
         val all = raw()

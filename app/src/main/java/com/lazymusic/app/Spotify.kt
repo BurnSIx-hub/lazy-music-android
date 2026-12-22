@@ -138,7 +138,7 @@ object Spotify {
                 conn.disconnect()
             }
         }
-        throw last ?: IOException("Spotify не ответил")
+        throw last ?: IOException(tr("Spotify не ответил"))
     }
 
     // ── Выгрузка данных Spotify ──────────────────────────────────────────────

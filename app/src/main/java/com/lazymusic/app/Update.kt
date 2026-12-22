@@ -85,6 +85,11 @@ object Update {
     /** При открытии приложения: проверить, если пора. */
     fun onStart(activity: Activity) {
         checkedAt = Settings.updateCheckedAt
+        if (confirm != null) scope.launch {
+            // Только что ответили в окне — ответ установщика идёт следом
+            delay(700)
+            confirm?.let { runCatching { activity.startActivity(it) } }
+        }
         if (waitingPermission && activity.packageManager.canRequestPackageInstalls()) {
             waitingPermission = false
             install(activity)
@@ -225,9 +230,18 @@ object Update {
         }
     }
 
+    /** Окно системы «Обновить?»: из фона Android его не покажет — покажем, когда вернутся. */
+    private var confirm: Intent? = null
+
+    internal fun confirm(context: Context, window: Intent) {
+        confirm = window
+        runCatching { context.startActivity(window) }
+    }
+
     /** Отказ установщика или «отмена» в системном окне. */
     internal fun failed(message: String) {
         installing = false
+        confirm = null
         val p = plaque ?: return
         p.text = tr("Обновление не удалось")
         p.sub = message
@@ -239,7 +253,7 @@ object Update {
         val conn = open(f.url)
         val digest = MessageDigest.getInstance("SHA-256")
         try {
-            if (conn.responseCode !in 200..299) throw IOException("GitHub ответил ${conn.responseCode}")
+            if (conn.responseCode !in 200..299) throw IOException(tr("GitHub ответил {код ответа}", "код ответа" to conn.responseCode))
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: f.size
             var got = 0L
             var told = 0L
@@ -262,7 +276,7 @@ object Update {
         val sha = digest.digest().joinToString("") { "%02x".format(it) }
         if (sha != f.sha256) {
             to.delete()
-            throw IOException("файл скачался битым (контрольная сумма не сошлась)")
+            throw IOException(tr("файл скачался битым (контрольная сумма не сошлась)"))
         }
         return to
     }
@@ -289,7 +303,7 @@ object Update {
     private fun fetchText(url: String): String {
         val conn = open(url)
         try {
-            if (conn.responseCode !in 200..299) throw IOException("GitHub ответил ${conn.responseCode}")
+            if (conn.responseCode !in 200..299) throw IOException(tr("GitHub ответил {код ответа}", "код ответа" to conn.responseCode))
             return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
@@ -317,7 +331,7 @@ class InstallReceiver : BroadcastReceiver() {
                 val confirm = if (Build.VERSION.SDK_INT >= 33)
                     intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { context.startActivity(it) }
+                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { Update.confirm(context, it) }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
             else -> {

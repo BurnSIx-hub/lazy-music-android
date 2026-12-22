@@ -3,10 +3,8 @@ package com.lazymusic.app
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
-import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
@@ -47,43 +45,59 @@ object Export {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** Исполнитель — Название (эквалайзер).m4a */
-    private fun fileName(track: Track, eq: Boolean): String {
+    /** Исполнитель — Название (с правками, эквалайзер).m4a */
+    private fun fileName(track: Track, edit: Boolean, eq: Boolean): String {
         val artist = artistOf(track.artist)
         val base = if (artist.isNotBlank() && !track.title.lowercase().contains(artist.lowercase()))
             "$artist — ${track.title}" else track.title
-        val name = base + if (eq) tr(" (эквалайзер)") else ""
+        val marks = listOfNotNull(if (edit) tr("с правками") else null, if (eq) tr("эквалайзер") else null)
+        val name = base + if (marks.isEmpty()) "" else marks.joinToString(", ", " (", ")")
         return name.replace(Regex("[<>:\"/\\\\|?*\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim()
             .take(150).ifBlank { "трек" } + ".m4a"
     }
 
-    fun start(context: Context, track: Track) {
+    /**
+     * @param edit рецепт «Мастерской»; по умолчанию — тот, с которым трек играет
+     * @param bufs записи для него, если уже открыты
+     * @param eq прогнать ли через эквалайзер
+     */
+    fun start(
+        context: Context, track: Track, edit: Recipe? = Edits.recipeFor(track.id), bufs: List<Pcm>? = null, eq: Boolean = true
+    ) {
         val app = context.applicationContext
-        val params = Eq.params
-        val name = fileName(track, params.gains != null)
+        val params = if (eq) Eq.params else Eq.Params(null)
+        val name = fileName(track, edit != null, params.gains != null)
         val plaque = Plaques.notice(tr("Скачивание «{название трека}»…", "название трека" to track.title), tr("Беру звук"))
         plaque.progress = 0f
+        fun tell(share: Float, stage: String? = null) {
+            scope.launch {
+                stage?.let { plaque.sub = it }
+                plaque.progress = share
+            }
+        }
         scope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
                     val t0 = System.currentTimeMillis()
-                    val source = Cache.find(app, track.id) ?: fetch(app, track.id) { share ->
-                        scope.launch { plaque.progress = share * 0.3f }
-                    }
-                    val t1 = System.currentTimeMillis()
+                    // Своя папка на каждое сохранение: два сразу не мешают друг другу
+                    val dir = File(app.cacheDir, "export-$t0").apply { mkdirs() }
                     try {
-                        val out = File(app.cacheDir, "export.m4a")
-                        transcode(source, out, params) { stage, share ->
-                            scope.launch {
-                                plaque.sub = stage
-                                plaque.progress = 0.3f + share * 0.7f
-                            }
+                        val source = if (edit == null) {
+                            Cache.find(app, track.id) ?: Stash.find(app, track.id)
+                                ?: File(dir, "source").also { f -> fetch(app, track.id, f) { tell(it * 0.3f) } }
+                        } else Edits.fileOf(track.id, edit) ?: run {
+                            // Петля в файле звучит один раз, с затуханием в конце
+                            val src = bufs ?: Edits.material(track.id, edit) { tell(it * 0.15f); true }
+                            EditFile.render(src, edit, track.id, dir, once = true) { tell(0.15f + it * 0.15f, tr("Обрабатываю")); true }!!.file(dir)
                         }
+                        val t1 = System.currentTimeMillis()
+                        val out = File(dir, "export.m4a")
+                        transcode(source, out, params) { stage, share -> tell(0.3f + share * 0.7f, stage) }
                         val t2 = System.currentTimeMillis()
                         Diag.i("${track.id}: сохранение — звук ${(t1 - t0) / 1000.0} с, обработка ${(t2 - t1) / 1000.0} с")
                         publish(app, out, name, track)
                     } finally {
-                        File(app.cacheDir, "export").deleteRecursively()
+                        dir.deleteRecursively()
                     }
                 }
                 plaque.text = tr("Скачано")
@@ -112,20 +126,34 @@ object Export {
      * со скоростью игры (трек на 3 минуты качался 2 минуты), а yt-dlp на
      * телефоне иногда не получает формат вовсе — ссылка плеера надёжнее.
      */
-    private fun fetch(context: Context, videoId: String, progress: (Float) -> Unit): File {
-        val url = StreamUrls.blocking(context, videoId)
+    fun fetch(context: Context, videoId: String, file: File, progress: (Float) -> Unit) {
+        var url = StreamUrls.blocking(context, videoId)
+        var refused = 0
         val http = OkHttpClient.Builder().dns(Ipv4First)
             .connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
-        val dir = File(context.cacheDir, "export").apply { deleteRecursively(); mkdirs() }
-        val file = File(dir, "source")
         var pos = 0L
         var total = -1L
         file.outputStream().use { out ->
             while (total < 0 || pos < total) {
                 val req = Request.Builder().url(url).header("Range", "bytes=$pos-${pos + CHUNK - 1}").build()
                 http.newCall(req).execute().use { resp ->
+                    // Свежую ссылку YouTube порой отвергает — берём другую, как плеер:
+                    // сперва тем же путём, потом иным
+                    if (resp.code in listOf(403, 404, 410) && refused < 2) {
+                        StreamUrls.reject(videoId, resp.code)
+                        url = if (refused++ == 0) StreamUrls.blocking(context, videoId) else StreamUrls.otherWay(context, videoId)
+                        return@use
+                    }
                     if (resp.code != 200 && resp.code != 206) throw IOException(tr("звук не получен ({код ответа})", "код ответа" to resp.code))
-                    if (total < 0) total = resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                    val size = resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+                    // По новой ссылке другой файл или сервер отдаёт с начала — и мы с начала
+                    if (pos > 0 && (resp.code == 200 || total > 0 && size != total)) {
+                        out.channel.truncate(0)
+                        pos = 0
+                        total = -1
+                        if (resp.code != 200) return@use
+                    }
+                    if (total < 0) total = size
                     val got = resp.body!!.byteStream().copyTo(out)
                     pos += got
                     // Сервер отдал всё сразу или больше нечего — конец
@@ -134,7 +162,6 @@ object Export {
                 if (total > 0) progress(pos.toFloat() / total)
             }
         }
-        return file
     }
 
     /**
@@ -142,33 +169,17 @@ object Export {
      * `progress` — этап и доля 0…1.
      */
     private fun transcode(source: File, out: File, params: Eq.Params, progress: (String, Float) -> Unit) {
-        val ex = MediaExtractor()
-        ex.setDataSource(source.path)
-        val ti = (0 until ex.trackCount).firstOrNull {
-            ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
-        } ?: throw IOException(tr("в файле нет звука"))
-        ex.selectTrack(ti)
-        val inFmt = ex.getTrackFormat(ti)
-        val durationUs = if (inFmt.containsKey(MediaFormat.KEY_DURATION)) inFmt.getLong(MediaFormat.KEY_DURATION) else 0L
-
-        val dec = MediaCodec.createDecoderByType(inFmt.getString(MediaFormat.KEY_MIME)!!)
-        dec.configure(inFmt, null, null, 0)
-        dec.start()
-
         var enc: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var muxTrack = -1
         var chain: Eq.Chain? = null
         var rate = 44_100
         var channels = 2
-        var floatPcm = false
         var framesFed = 0L
         var inEq = 0L
         var inEnc = 0L
         val began = System.nanoTime()
         val info = MediaCodec.BufferInfo()
-        var extractorDone = false
-        var decoderDone = false
         var encoderDone = false
         var told = -1
         progress(tr("Обрабатываю"), 0.02f)
@@ -229,80 +240,36 @@ object Export {
         }
 
         try {
-            while (!decoderDone) {
-                var moved = false
-                while (!extractorDone) {
-                    val i = dec.dequeueInputBuffer(0)
-                    if (i < 0) break
-                    val n = ex.readSampleData(dec.getInputBuffer(i)!!, 0)
-                    if (n < 0) {
-                        dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        extractorDone = true
-                    } else {
-                        dec.queueInputBuffer(i, 0, n, ex.sampleTime, 0)
-                        ex.advance()
-                    }
-                    moved = true
+            AudioDecode.run(source, format@{ r, c ->
+                // Разборщик может назвать формат дважды — кодировщик один
+                if (enc != null) return@format
+                rate = r
+                channels = c
+                chain = Eq.Chain(rate, channels)
+                enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+                    val ef = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
+                    ef.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    ef.setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+                    ef.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+                    configure(ef, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    start()
                 }
-                while (!decoderDone) {
-                    val o = dec.dequeueOutputBuffer(info, if (moved) 0 else TIMEOUT_US)
-                    if (o == MediaCodec.INFO_TRY_AGAIN_LATER) break
-                    moved = true
-                    when {
-                        o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val f = dec.outputFormat
-                            rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                            channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                            if (channels !in 1..2) throw IOException(tr("каналов {каналов} — так не умею", "каналов" to channels))
-                            floatPcm = f.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                                f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                            chain = Eq.Chain(rate, channels)
-                            enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-                                val ef = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
-                                ef.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                                ef.setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
-                                ef.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
-                                configure(ef, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                                start()
-                            }
-                            muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                        }
-                        o >= 0 -> {
-                            val buf = dec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder())
-                            buf.position(info.offset)
-                            buf.limit(info.offset + info.size)
-                            val samples = info.size / (if (floatPcm) 4 else 2)
-                            if (samples > 0) {
-                                val f = FloatArray(samples)
-                                if (floatPcm) buf.asFloatBuffer().get(f)
-                                else {
-                                    val sh = ShortArray(samples)
-                                    buf.asShortBuffer().get(sh)
-                                    for (k in 0 until samples) f[k] = sh[k] / 32768f
-                                }
-                                val tq = System.nanoTime()
-                                chain?.process(f, samples / channels, params)
-                                inEq += System.nanoTime() - tq
-                                val sh = ShortArray(samples) { (f[it] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort() }
-                                val pcm = ByteBuffer.allocate(samples * 2).order(ByteOrder.LITTLE_ENDIAN)
-                                pcm.asShortBuffer().put(sh)
-                                val te = System.nanoTime()
-                                feedEncoder(pcm.array())
-                                drainEncoder(false)
-                                inEnc += System.nanoTime() - te
-                            }
-                            dec.releaseOutputBuffer(o, false)
-                            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) decoderDone = true
-                            if (durationUs > 0) {
-                                val share = (info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f)
-                                val pct = (share * 100).toInt()
-                                if (pct != told) {
-                                    told = pct
-                                    progress(tr("Обрабатываю"), 0.02f + share * 0.96f)
-                                }
-                            }
-                        }
-                    }
+                muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            }) { f, share ->
+                val tq = System.nanoTime()
+                chain?.process(f, f.size / channels, params)
+                inEq += System.nanoTime() - tq
+                val sh = ShortArray(f.size) { (f[it] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort() }
+                val pcm = ByteBuffer.allocate(f.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                pcm.asShortBuffer().put(sh)
+                val te = System.nanoTime()
+                feedEncoder(pcm.array())
+                drainEncoder(false)
+                inEnc += System.nanoTime() - te
+                val pct = (share * 100).toInt()
+                if (pct != told) {
+                    told = pct
+                    progress(tr("Обрабатываю"), 0.02f + share * 0.96f)
                 }
             }
             Diag.i("сохранение: эквалайзер ${inEq / 1_000_000} мс, кодировщик ${inEnc / 1_000_000} мс, всего ${(System.nanoTime() - began) / 1_000_000} мс")
@@ -310,10 +277,8 @@ object Export {
             feedEncoder(null)
             while (!encoderDone) drainEncoder(true)
         } finally {
-            runCatching { dec.stop() }; dec.release()
             enc?.let { runCatching { it.stop() }; it.release() }
             muxer?.let { runCatching { it.stop() }; it.release() }
-            ex.release()
         }
         if (out.length() < 1024) throw IOException(tr("пустой файл"))
     }
@@ -333,10 +298,15 @@ object Export {
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                     ?: throw IOException(tr("Android не дал места для файла"))
-                resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
-                values.clear()
-                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                try {
+                    resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+                    values.clear()
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
                 return uri
             }
             val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Lazy Music").apply { mkdirs() }

@@ -297,7 +297,7 @@ private fun Tracks(s: Wrapped.Summary, active: Boolean) {
             BigCover(first.id, 132.dp)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text("№1", style = label())
+                Text(tr("№1"), style = label())
                 Text(first.title, style = title(22.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (first.artist.isNotBlank()) {
                     Text(first.artist, style = body(), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -622,15 +622,17 @@ private fun DayGrid(s: Wrapped.Summary, active: Boolean, modifier: Modifier) {
 @Composable
 private fun LazyBars(active: Boolean, height: Dp, modifier: Modifier = Modifier) {
     val beat = rememberInfiniteTransition(label = "bars")
-    val a by beat.animateFloat(0.45f, 1f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "a")
-    val b by beat.animateFloat(1f, 0.55f, infiniteRepeatable(tween(680), RepeatMode.Reverse), label = "b")
-    val c by beat.animateFloat(0f, 1f, infiniteRepeatable(tween(2600), RepeatMode.Restart), label = "c")
-    val lazy = if (c > 0.85f) 1.6f else 1f
-    val w = height / 4
-    Row(modifier.height(height), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(w / 2)) {
-        Box(Modifier.width(w).fillMaxHeight(if (active) a * 0.7f else 0.5f).clip(RoundedCornerShape(w / 4)).background(Color.White))
-        Box(Modifier.width(w).fillMaxHeight(if (active) b else 0.8f).clip(RoundedCornerShape(w / 4)).background(Color.White))
-        Box(Modifier.width(w * 1.5f).height(w * 0.9f * lazy).clip(RoundedCornerShape(w / 4)).background(Color.White))
+    val a = beat.animateFloat(0.45f, 1f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "a")
+    val b = beat.animateFloat(1f, 0.55f, infiniteRepeatable(tween(680), RepeatMode.Reverse), label = "b")
+    val c = beat.animateFloat(0f, 1f, infiniteRepeatable(tween(2600), RepeatMode.Restart), label = "c")
+    // Рисунком: движение тогда не пересобирает экран на каждый кадр
+    androidx.compose.foundation.Canvas(modifier.size(height * 1.125f, height)) {
+        val w = size.height / 4
+        fun bar(x: Float, wide: Float, h: Float) =
+            drawRoundRect(Color.White, Offset(x, size.height - h), Size(wide, h), CornerRadius(w / 4))
+        bar(0f, w, size.height * if (active) a.value * 0.7f else 0.5f)
+        bar(w * 1.5f, w, size.height * if (active) b.value else 0.8f)
+        bar(w * 3, w * 1.5f, w * 0.9f * if (c.value > 0.85f) 1.6f else 1f)
     }
 }
 

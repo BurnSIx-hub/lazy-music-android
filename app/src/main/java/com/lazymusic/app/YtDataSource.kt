@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
@@ -88,6 +90,9 @@ class YtDataSource private constructor(
         /** Сколько замер ждёт каждого соединения. */
         private const val PROBE_TIMEOUT_MS = 4_000
 
+        /** Что играет копией с SoundCloud. */
+        private val copied: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
         /** Идентификатор из `ytm:<id>`. Берём schemeSpecificPart: host бы понизил регистр. */
@@ -102,6 +107,14 @@ class YtDataSource private constructor(
     override fun open(dataSpec: DataSpec): Long {
         val videoId = videoIdOf(dataSpec.uri) ?: return upstream.open(dataSpec)
 
+        // Трек с правками «Мастерской»: собранный файл, петля — развёрнутой
+        dataSpec.uri.fragment?.let { key ->
+            val (ready, file) = Edits.open(videoId, key) ?: throw IOException("правка $key стёрта — соберётся заново")
+            if (dataSpec.position == 0L) Diag.i("$videoId — играю с правками")
+            if (ready.body == 0L) return upstream.open(dataSpec.withUri(Uri.fromFile(file)))
+            return TapeReader(ready, file).also { tape = it }.open(dataSpec)
+        }
+
         Cache.find(app, videoId)?.let { file ->
             // Позиция не ноль — это дочитывание того же файла, а не новый трек
             if (dataSpec.position == 0L) {
@@ -113,9 +126,11 @@ class YtDataSource private constructor(
             if (dataSpec.position == 0L) Diag.i("$videoId — играю из запаса, ${file.length() / 1024} КБ")
             return upstream.open(dataSpec.withUri(Uri.fromFile(file)))
         }
-        // Копия с SoundCloud — только пока YouTube отказывает: звук у неё не тот же файл
-        if (Stash.botPaused()) {
-            Stash.findSc(app, videoId)?.let { return upstream.open(dataSpec.withUri(Uri.fromFile(it))) }
+        // Копия с SoundCloud — только пока YouTube отказывает: звук у неё — другой
+        // файл; начали с неё — ею и дочитываем: место в другом файле — другое
+        if (dataSpec.position == 0L) copied -= videoId
+        if (Stash.botPaused() || videoId in copied) {
+            Stash.findSc(app, videoId)?.let { copied += videoId; return upstream.open(dataSpec.withUri(Uri.fromFile(it))) }
         }
 
         var updated = false
@@ -138,6 +153,7 @@ class YtDataSource private constructor(
                 if (dataSpec.position == 0L) {
                     main.post { Plaques.toast(tr("YouTube не отдаёт звук — играет копия с SoundCloud")) }
                 }
+                copied += videoId
                 return upstream.open(dataSpec.withUri(Uri.fromFile(copy)))
             } catch (e: IOException) {
                 // yt-dlp не справился. Если он просто устарел — обновление это лечит
@@ -226,12 +242,58 @@ class YtDataSource private constructor(
             "IPv4 — ${dial(all.firstOrNull { it !is Inet6Address })}"
     }.getOrElse { "не удался: ${it.message}" }
 
+    /** Открытая петля; null — читает [upstream]. */
+    private var tape: TapeReader? = null
+
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        upstream.read(buffer, offset, length)
+        tape?.read(buffer, offset, length) ?: upstream.read(buffer, offset, length)
 
-    override fun getUri(): Uri? = upstream.uri
+    override fun getUri(): Uri? = tape?.uri ?: upstream.uri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        if (tape != null) emptyMap() else upstream.responseHeaders
 
-    override fun close() = upstream.close()
+    override fun close() {
+        val t = tape ?: return upstream.close()
+        tape = null
+        t.close()
+    }
+
+    /** Петля «Мастерской» как одна длинная запись — см. [Tape]. */
+    private class TapeReader(ready: EditFile.Ready, file: java.io.File) {
+        val uri: Uri = Uri.fromFile(file)
+        private val disk = java.io.RandomAccessFile(file, "r")
+        private val tape = Tape(ready.intro, ready.body)
+        private val head = EditFile.header(tape.data)
+        private var pos = 0L
+        private var left = 0L
+
+        fun open(spec: DataSpec): Long {
+            pos = spec.position
+            left = EditFile.HEAD + tape.data - pos
+            if (left < 0) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+            if (spec.length != C.LENGTH_UNSET.toLong()) left = minOf(left, spec.length)
+            return left
+        }
+
+        fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (left <= 0) return C.RESULT_END_OF_INPUT
+            val n: Int
+            if (pos < EditFile.HEAD) {
+                n = minOf(length.toLong(), EditFile.HEAD - pos, left).toInt()
+                System.arraycopy(head, pos.toInt(), buffer, offset, n)
+            } else {
+                val (at, run) = tape.at(pos - EditFile.HEAD)
+                disk.seek(EditFile.HEAD + at)
+                n = disk.read(buffer, offset, minOf(length.toLong(), run, left).toInt())
+                if (n < 0) throw IOException("файл правки короче, чем обещал")
+            }
+            pos += n
+            left -= n
+            return n
+        }
+
+        fun close() = disk.close()
+    }
 }

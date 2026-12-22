@@ -11,8 +11,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * Пульт к [PlaybackService], пригодный для Compose.
@@ -30,6 +32,8 @@ class PlayerHost(private val context: Context) : Player.Listener {
 
     var connected by mutableStateOf(false); private set
     var playing by mutableStateOf(false); private set
+    /** Пауза на кнопке: играет или вот-вот заиграет — грузится. */
+    var going by mutableStateOf(false); private set
     var buffering by mutableStateOf(false); private set
     var current by mutableStateOf<Track?>(null); private set
     var position by mutableStateOf(0L); private set
@@ -42,13 +46,17 @@ class PlayerHost(private val context: Context) : Player.Listener {
     var failure by mutableStateOf<String?>(null)
 
     private var controller: MediaController? = null
+    private var asked: ListenableFuture<MediaController>? = null
 
     // ── Жизненный цикл ───────────────────────────────────────────────────────
 
     fun connect() {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
+        asked = future
         future.addListener({
+            // Свернули раньше, чем подключились, — этот уже отпущен
+            if (asked !== future) return@addListener
             val c = runCatching { future.get() }.getOrNull() ?: return@addListener
             controller = c
             c.addListener(this)
@@ -62,7 +70,8 @@ class PlayerHost(private val context: Context) : Player.Listener {
 
     fun disconnect() {
         controller?.removeListener(this)
-        controller?.release()
+        asked?.let(MediaController::releaseFuture)
+        asked = null
         controller = null
         connected = false
     }
@@ -87,14 +96,10 @@ class PlayerHost(private val context: Context) : Player.Listener {
 
     fun toggle() {
         val c = controller ?: return
-        if (c.isPlaying) {
-            c.pause()
-            return
-        }
+        // Грузится — тоже «играет»: иначе остановить загрузку было бы нечем.
         // После ошибки плеер стоит в состоянии «не готов», и одно play() его
-        // не будит: кнопка нажималась, а музыка не шла. Поднимаем явно
-        if (c.playbackState == Player.STATE_IDLE) c.prepare()
-        c.play()
+        // не будит — handlePlayPauseButtonAction поднимает его сам
+        Util.handlePlayPauseButtonAction(c)
     }
 
     fun next() = controller?.seekToNextMediaItem()
@@ -199,18 +204,47 @@ class PlayerHost(private val context: Context) : Player.Listener {
     /** Дозвон позиции: плеер о ней не уведомляет, её надо спрашивать. */
     fun refreshPosition() {
         val c = controller ?: return
-        position = c.currentPosition.coerceAtLeast(0L)
-        duration = c.duration.takeIf { it > 0 } ?: 0L
-        c.currentMediaItem?.let { Durations.note(it.toTrack().id, duration) }
+        // Петля «Мастерской» идёт по кругу, а пульт об этом узнаёт раз в
+        // несколько секунд — место спрашиваем у самого плеера, он рядом
+        val live = PlaybackService.live?.takeIf { it.currentMediaItem?.mediaId == c.currentMediaItem?.mediaId }
+        edit = live?.edit
+        val p: Player = if (edit?.looped == true) live!! else c
+        position = p.currentPosition.coerceAtLeast(0L)
+        duration = p.duration.takeIf { it > 0 } ?: 0L
+        // Длина обрезанного или ускоренного — не длина трека
+        // и на переходе пульт отстаёт от плеера: верим, только когда они сошлись
+        if (edit == null && live != null && live.duration == duration) c.currentMediaItem?.let { Durations.note(it.mediaId, duration) }
+    }
+
+    /** Время правки, с которой играет трек, — или null. */
+    private var edit: EditTime? = null
+
+    /** Длина исходного трека: текст песни размечен по нему. */
+    val sourceDuration: Long get() = edit?.source?.takeIf { it > 0 } ?: duration
+
+    /** Место в исходном треке — для подсветки строк текста. */
+    val sourcePosition: Long get() = edit?.toSource(position) ?: position
+
+    /** Перемотать к месту исходного трека; вырезанное правкой — никуда. */
+    fun seekToSource(ms: Long) {
+        val e = edit ?: return seekTo(ms)
+        e.fromSource(ms)?.let(::seekTo)
     }
 
     // ── Уведомления от плеера ────────────────────────────────────────────────
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         playing = isPlaying
+        tellGoing()
         // Заиграло — значит, прошлая неудача уже неправда. Служба чинит
         // ошибки сама ([Recovery]), и надпись о них не должна её пережить
         if (isPlaying) failure = null
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = tellGoing()
+
+    private fun tellGoing() {
+        going = controller?.let { !Util.shouldShowPlayButton(it) } == true
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -233,6 +267,7 @@ class PlayerHost(private val context: Context) : Player.Listener {
 
     override fun onPlaybackStateChanged(state: Int) {
         buffering = state == Player.STATE_BUFFERING
+        tellGoing()
         if (state == Player.STATE_READY) refreshPosition()
     }
 
@@ -249,6 +284,7 @@ class PlayerHost(private val context: Context) : Player.Listener {
         // Пока экран был погашен, очередь могли переписать без нас
         queue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
         playing = c.isPlaying
+        tellGoing()
         shuffle = c.shuffleModeEnabled
         repeatMode = c.repeatMode
         current = queue.firstOrNull { it.id == c.currentMediaItem?.mediaId }

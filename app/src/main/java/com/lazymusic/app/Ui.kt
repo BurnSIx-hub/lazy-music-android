@@ -1,5 +1,6 @@
 package com.lazymusic.app
 
+import androidx.compose.material3.LocalContentColor
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Typography
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -213,6 +215,11 @@ fun TrackRow(
             }
         }
         LaunchedEffect(track.id) { Durations.want(track.id) }
+        // Трек играет с правками «Мастерской»
+        if (Edits.recipeFor(track.id) != null) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Default.Tune, contentDescription = tr("С правками"), tint = accent, modifier = Modifier.size(16.dp))
+        }
         val length = Durations.text(track.id)
         if (length.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
@@ -295,8 +302,8 @@ fun MiniPlayer(host: PlayerHost, onLike: (Track) -> Unit, onOpen: () -> Unit) {
                 }
                 IconButton(onClick = host::toggle) {
                     Icon(
-                        if (host.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (host.playing) tr("Пауза") else tr("Играть")
+                        if (host.going) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (host.going) tr("Пауза") else tr("Играть")
                     )
                 }
             }
@@ -316,7 +323,8 @@ fun ButtonSpinner() {
     CircularProgressIndicator(
         modifier = Modifier.size(20.dp),
         strokeWidth = 2.dp,
-        color = MaterialTheme.colorScheme.onPrimary
+        // Цвет самой кнопки: белый в кнопке с обводкой не виден
+        color = LocalContentColor.current
     )
 }
 

@@ -58,7 +58,8 @@ class Prefetcher(context: Context, private val player: Player) : Player.Listener
                 player.shuffleModeEnabled
             )
             if (index == C.INDEX_UNSET) return out
-            out += player.getMediaItemAt(index).mediaId
+            // Трек с правками играет из собранного файла — ссылка ему ни к чему
+            player.getMediaItemAt(index).mediaId.let { if (!Edits.isReady(it)) out += it }
         }
         return out
     }

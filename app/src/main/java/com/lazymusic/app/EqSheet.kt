@@ -1,5 +1,8 @@
 package com.lazymusic.app
 
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -127,7 +130,8 @@ fun EqSheet(host: PlayerHost, onDismiss: () -> Unit) {
             HorizontalDivider()
             Spacer(Modifier.height(14.dp))
             OutlinedButton(
-                onClick = { host.current?.let { Export.start(context, it) } },
+                // Ход — на плашке, а она под шторкой
+                onClick = { host.current?.let { Export.start(context, it) }; onDismiss() },
                 enabled = host.current != null
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -135,7 +139,7 @@ fun EqSheet(host: PlayerHost, onDismiss: () -> Unit) {
                 Text(tr("Скачать изменённый трек"))
             }
             Text(
-                tr("В M4A, с эквалайзером, если он включён. Папка «Музыка/Lazy Music»."),
+                tr("В M4A, с эквалайзером и правками «Мастерской», если они включены. Папка «Музыка/Lazy Music»."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp, bottom = 16.dp)
@@ -207,6 +211,11 @@ private fun Band(i: Int) {
         val limit = Eq.LIMIT
         Canvas(
             Modifier.width(30.dp).height(120.dp)
+                .semantics {
+                    contentDescription = tr(Eq.LABELS[i])
+                    progressBarRangeInfo = ProgressBarRangeInfo(g.toFloat(), -limit.toFloat()..limit.toFloat(), 2 * limit - 1)
+                    setProgress { Eq.setBand(i, it.roundToInt().coerceIn(-limit, limit)); true }
+                }
                 .pointerInput(i) {
                     fun at(y: Float) = (limit - (y / size.height) * 2 * limit).roundToInt().coerceIn(-limit, limit)
                     detectVerticalDragGestures(

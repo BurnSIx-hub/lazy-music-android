@@ -51,7 +51,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,9 +100,9 @@ fun PodcastsScreen(
 ) {
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = opened != null) { opened = null }
+    // Канал мог исчезнуть (отписались на ПК) — закрывать тогда нечего
+    BackHandler(enabled = Podcasts.book(opened) != null || opened?.let(Podcasts::channel) != null) { opened = null }
 
     val book = Podcasts.book(opened)
     if (book != null) {
@@ -130,7 +129,7 @@ fun PodcastsScreen(
             Text(tr("Мои подкасты"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             if (Podcasts.channels.isNotEmpty()) {
                 IconButton(onClick = {
-                    scope.launch {
+                    Podcasts.lasting.launch {
                         val added = Podcasts.refresh()
                         onNote(when {
                             added == null -> tr("Не все каналы обновились")
@@ -158,7 +157,7 @@ fun PodcastsScreen(
                 PodFind.busy = true
                 PodFind.result = null
                 PodFind.error = null
-                scope.launch {
+                Podcasts.lasting.launch {
                     val r = runCatching { Podcasts.search(q) }
                     // Новый поиск, пока шёл прежний, побеждает
                     if (my == PodFind.seq) {
@@ -377,7 +376,6 @@ private fun ChannelDetail(
     var find by rememberSaveable { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
     val eps = ch.episodes
     val shown = remember(eps, find) {
         if (find.isBlank()) eps.indices.toList()
@@ -411,7 +409,7 @@ private fun ChannelDetail(
             }) { Icon(Icons.Default.PlayArrow, contentDescription = tr("Играть")) }
             if (mine) {
                 IconButton(onClick = {
-                    scope.launch {
+                    Podcasts.lasting.launch {
                         val added = Podcasts.refresh(only = ch)
                         onNote(when {
                             added == null -> tr("Канал не обновился")
@@ -430,7 +428,7 @@ private fun ChannelDetail(
                 CircularProgressIndicator(Modifier.padding(horizontal = 14.dp).size(20.dp), strokeWidth = 2.dp)
             } else {
                 Button(onClick = {
-                    scope.launch {
+                    Podcasts.lasting.launch {
                         val why = Podcasts.subscribe(ch)
                         onNote(if (why == null) tr("Канал «{канал}» добавлен", "канал" to ch.name)
                             else tr("Не удалось добавить канал: {причина}", "причина" to why))
@@ -496,7 +494,6 @@ private fun OpenLinkDialog(
 ) {
     var link by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val busy = Podcasts.refreshing == Podcasts.ADD
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -526,7 +523,7 @@ private fun OpenLinkDialog(
         },
         confirmButton = {
             val go = { asBook: Boolean ->
-                scope.launch {
+                Podcasts.lasting.launch {
                     when (val r = Podcasts.open(link, asBook)) {
                         is Podcasts.Opened.Page -> onChannel(r.channelId)
                         is Podcasts.Opened.BookPage -> onBook(r.bookId)
@@ -730,7 +727,6 @@ private fun FindResults(
     onNote: (String) -> Unit,
     runFind: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     val q = PodFind.q.trim()
     val mineBooks = Podcasts.books.filter { Find.matches(Track(it.id, it.title, it.author), q) }
     val mineChannels = Podcasts.channels.filter { Find.matches(Track(it.id, it.name), q) }
@@ -739,7 +735,7 @@ private fun FindResults(
     val busy = Podcasts.refreshing != null
     // Открыть найденное — как ссылку: плейлист книгой, ролик выпуском, канал страницей
     val open = { link: String, asBook: Boolean ->
-        if (!busy) scope.launch {
+        if (!busy) Podcasts.lasting.launch {
             when (val res = Podcasts.open(link, asBook)) {
                 is Podcasts.Opened.Page -> onOpen(res.channelId)
                 is Podcasts.Opened.BookPage -> onOpen(res.bookId)

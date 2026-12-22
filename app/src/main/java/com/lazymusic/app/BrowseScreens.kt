@@ -523,7 +523,9 @@ fun SearchScreen(
     val hideOnScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                shift = (shift + available.y).coerceIn(-headerPx.toFloat(), 0f)
+                // Листать нечего — и шапке незачем уезжать
+                if (!list.canScrollForward && !list.canScrollBackward) shift = 0f
+                else shift = (shift + available.y).coerceIn(-headerPx.toFloat(), 0f)
                 return Offset.Zero
             }
 

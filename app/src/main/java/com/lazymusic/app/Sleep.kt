@@ -1,5 +1,7 @@
 package com.lazymusic.app
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
@@ -47,7 +49,7 @@ fun SleepDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(tr("Таймер сна")) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (Sleep.on) {
                     Text(
                         tr("Пауза: {когда}", "когда" to Sleep.left()),

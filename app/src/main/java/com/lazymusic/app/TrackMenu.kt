@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbDownOffAlt
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -85,6 +86,7 @@ fun TrackMenu(
     var renaming by remember { mutableStateOf(false) }
     var revision by remember { mutableStateOf(0) }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val app = LocalContext.current.applicationContext
 
     LaunchedEffect(track.id, revision) {
         // Понравившееся — тоже плейлист, но у него своя строка с сердцем
@@ -153,13 +155,21 @@ fun TrackMenu(
                 ) { onDownload(track) }
             }
 
+            // Выпуск подкаста — не музыка, у него и меню-то нет
+            val edit = Edits.items[track.id]
+            Item(
+                Icons.Default.Tune, tr("Мастерская"),
+                edit?.let(Edits::about)?.ifBlank { null } ?: tr("Обрезка, петля, скорость, тон и громкость частей"),
+                accent = Edits.recipeFor(track.id) != null
+            ) { Studio.open(app, track); onDismiss() }
+
             Item(Icons.Default.Edit, tr("Переименовать"), tr("Под таким же названием будет на компьютере и в модуле")) {
                 renaming = true
             }
 
             // Ссылка на ролик — через «Поделиться»: в Telegram, сообщением, куда угодно
             val context = LocalContext.current
-            Item(Icons.Default.Share, tr("Поделиться"), tr("Ссылка на трек в YouTube")) {
+            Item(Icons.Default.Share, tr("Поделиться"), tr("Откроется в Lazy Music, YouTube, Spotify или Яндекс Музыке")) {
                 shareTrack(context, track)
                 onDismiss()
             }
@@ -203,6 +213,8 @@ fun TrackMenu(
                 creating = false
                 revision++
                 onChanged()
+                // Плашка — под шторкой
+                onDismiss()
                 Plaques.toast(tr("«{название трека}» — в новом плейлисте «{название}»", "название трека" to track.title, "название" to name.trim()))
             }
         )

@@ -129,7 +129,12 @@ object StreamUrls {
             return it
         }
         running[videoId]?.let { pending ->
-            val fromPrefetch = runCatching { runBlocking { pending.await() } }.getOrNull()
+            val fromPrefetch = try {
+                runBlocking { pending.await() }
+            } catch (e: InterruptedException) {
+                // Трек пропустили — добывать для него уже нечего
+                throw e
+            } catch (_: Throwable) { null }
             // Пока ждали, сеть могла смениться — тогда дождались мы уже
             // негодной ссылки, и в запасе её нет. Добываем сами
             if (fromPrefetch != null && fresh(videoId) != null) {

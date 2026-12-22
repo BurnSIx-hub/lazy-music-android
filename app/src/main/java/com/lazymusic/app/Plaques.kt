@@ -165,7 +165,10 @@ private fun PlaqueView(p: Plaque) {
     val tape = remember(p) { Animatable(1f) }
     if (p.timedMs != null) {
         LaunchedEffect(p) {
-            tape.animateTo(0f, tween(p.timedMs.toInt(), easing = LinearEasing))
+            // Срок — по часам: с выключенными в системе анимациями лента
+            // кончается сразу, и отменить не успевали
+            launch { tape.animateTo(0f, tween(p.timedMs.toInt(), easing = LinearEasing)) }
+            delay(p.timedMs)
             p.expire()
         }
     }

@@ -9,6 +9,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -41,15 +42,19 @@ import java.util.concurrent.TimeUnit
 @UnstableApi
 class PlaybackService : MediaSessionService() {
 
-    private companion object {
+    companion object {
+        /** Плеер службы — экрану того же процесса: у петли место знает только он. */
+        var live: LoopPlayer? = null
+            private set
+
         /** Сколько звука следующего трека скачиваем заранее. */
-        const val PRELOAD_US = 20_000_000L
+        private const val PRELOAD_US = 20_000_000L
 
         /** Сколько ждём соединения и ответа. Столько же ждал штатный слой. */
-        const val NET_TIMEOUT_S = 8L
+        private const val NET_TIMEOUT_S = 8L
 
         /** Своя команда сессии: сердце в уведомлении. */
-        const val ACTION_LIKE = "com.lazymusic.app.LIKE"
+        private const val ACTION_LIKE = "com.lazymusic.app.LIKE"
     }
 
     private var session: MediaSession? = null
@@ -140,7 +145,16 @@ class PlaybackService : MediaSessionService() {
             it.start()
         }
 
-        session = MediaSession.Builder(this, player)
+        // Правки «Мастерской»: собралась или сменилась — очередь играет с ней
+        Edits.onChange = { Edits.remark(player) }
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = Edits.follow(player)
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) = Edits.follow(player)
+        })
+
+        // Пультам — плеер, который у петли показывает один круг
+        val shown = LoopPlayer(player).also { live = it }
+        session = MediaSession.Builder(this, shown)
             .setSessionActivity(openApp())
             .setCallback(Remote())
             .setMediaButtonPreferences(listOf(likeButton(player)))
@@ -222,6 +236,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Likes.onChange = null
+        Edits.onChange = null
+        live = null
         listening?.stop()
         listening = null
         podcasts?.stop()

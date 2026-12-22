@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -242,6 +243,11 @@ fun NowPlayingScreen(
                     }
                 }
 
+                ActionPill(text = tr("Мастерская"), onClick = { Studio.open(context.applicationContext, track) }) {
+                    Icon(Icons.Default.Tune, contentDescription = null,
+                        tint = if (Edits.recipeFor(track.id) != null) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                }
+
                 ActionPill(text = tr("В плейлист"), onClick = { onAddToPlaylist(track) }) {
                     Icon(Icons.Default.PlaylistAdd, contentDescription = null)
                 }
@@ -306,8 +312,8 @@ fun NowPlayingScreen(
                     modifier = Modifier.size(64.dp).padding(horizontal = 4.dp)
                 ) {
                     Icon(
-                        if (host.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (host.playing) tr("Пауза") else tr("Играть"),
+                        if (host.going) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (host.going) tr("Пауза") else tr("Играть"),
                         modifier = Modifier.size(32.dp)
                     )
                 }

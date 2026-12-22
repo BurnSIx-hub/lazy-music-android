@@ -4,6 +4,11 @@ English version of CHANGES.md: the "What's new?" card shows it when the app
 is in English. Same versions, same order; a version missing here falls back
 to the Russian section.
 
+## 1.16.0
+
+- Added the Workshop: trim a track, loop it without a click, change the speed and pitch. Edits are shared with the computer, which also helps change the volume of vocals, bass and drums
+- Fixed pausing while a track is loading, import without a network and the landscape layout
+
 ## 1.15.3
 
 - Your year in music now shows all December: if you haven’t listened much, the card tells how many tracks are left

@@ -145,6 +145,8 @@ object Podcasts {
     @Volatile private var byEpisode: Map<String, Channel> = emptyMap()
     private var loaded = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Начатое на экране — поиск, подписка — доводится, даже если с экрана ушли. */
+    val lasting = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private fun file(context: Context) = File(context.filesDir, "podcasts.json")
 
@@ -152,12 +154,10 @@ object Podcasts {
     fun load(context: Context) {
         if (loaded) return
         loaded = true
-        runCatching { loadSingles(context) }
-            .onFailure { Log.w(TAG, "выпуски по ссылке не прочитались: ${it.message}") }
+        runCatching { loadSingles(context) }.onFailure { Files.spoiled(singlesFile(context), it) }
         val f = file(context)
         if (f.exists()) {
-            runCatching { apply(JSONObject(f.readText())) }
-                .onFailure { Log.w(TAG, "подкасты не прочитались: ${it.message}") }
+            runCatching { apply(JSONObject(f.readText())) }.onFailure { Files.spoiled(f, it) }
         }
         reindex()
     }
@@ -183,8 +183,7 @@ object Podcasts {
             arr.put(JSONObject().put("chId", s.chId).put("chName", s.chName).put("chUrl", s.chUrl)
                 .put("e", JSONObject().put("id", s.e.id).put("title", s.e.title).put("dur", s.e.dur)))
         }
-        runCatching { singlesFile(App.instance).writeText(arr.toString()) }
-            .onFailure { Log.w(TAG, "выпуски по ссылке не записались: ${it.message}") }
+        Files.later(singlesFile(App.instance), arr.toString())
     }
 
     private fun addToGuest(s: Single): Channel {
@@ -206,8 +205,7 @@ object Podcasts {
 
     @Synchronized
     private fun save(context: Context = App.instance) {
-        runCatching { file(context).writeText(toJson(withSpeed = true).toString()) }
-            .onFailure { Log.w(TAG, "подкасты не записались: ${it.message}") }
+        Files.later(file(context), toJson(withSpeed = true).toString())
     }
 
     private fun reindex() {
@@ -947,6 +945,25 @@ object Podcasts {
         private val chapterWatch = object : Runnable {
             override fun run() {
                 if (!Sleep.atEnd) return
+                // Петля «Мастерской» сама не кончается: конец — это конец круга
+                val item = player.currentMediaItem
+                val loop = Edits.timeOf(item)?.takeIf { it.looped }
+                if (loop != null) {
+                    val raw = player.currentPosition
+                    // Перемотали — и конец круга другой
+                    if (turnOf != item?.localConfiguration?.uri || raw < turnAt || raw > turnAt + 2_500) {
+                        turnOf = item?.localConfiguration?.uri
+                        turnEnd = loop.turnEnd(raw)
+                    }
+                    turnAt = raw
+                    if (raw >= turnEnd) {
+                        sleepOff()
+                        player.pause()
+                        return
+                    }
+                    main.postDelayed(this, (turnEnd - raw).coerceIn(20, 1_000))
+                    return
+                }
                 val end = chapterEndMs(player.currentMediaItem?.mediaId, player.currentPosition)
                 if (end != null && player.currentPosition >= end - 500) {
                     sleepOff()
@@ -956,6 +973,11 @@ object Podcasts {
                 main.postDelayed(this, 1_000)
             }
         }
+
+        /** Круг петли, в конце которого встать, — и чей он. */
+        private var turnOf: android.net.Uri? = null
+        private var turnEnd = 0L
+        private var turnAt = 0L
 
         fun sleepIn(min: Int) {
             sleepOff()
@@ -974,6 +996,7 @@ object Podcasts {
         fun sleepOff() {
             main.removeCallbacks(sleepRun)
             main.removeCallbacks(chapterWatch)
+            turnOf = null
             (player as? ExoPlayer)?.pauseAtEndOfMediaItems = false
             Sleep.reset()
         }

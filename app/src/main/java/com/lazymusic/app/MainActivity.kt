@@ -1,5 +1,6 @@
 package com.lazymusic.app
 
+import androidx.activity.enableEdgeToEdge
 import android.Manifest
 import android.content.ClipData
 import android.content.Intent
@@ -111,6 +112,8 @@ class MainActivity : ComponentActivity() {
 
     /** Закладка на следующую страницу находок. Пусто — страница последняя. */
     private var searchPage by mutableStateOf<String?>(null)
+    /** Чего страница. */
+    private var searched = ""
 
     /** Подсказки под строкой поиска и задача, которая их тянет. */
     private var hints by mutableStateOf(emptyList<String>())
@@ -197,6 +200,8 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Значки в строке состояния — под цвет темы, а не всегда белые
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Язык системы могли сменить, пока приложение жило
         Lang.apply()
@@ -228,7 +233,19 @@ class MainActivity : ComponentActivity() {
             takeLink(intent)
             takeWrapped(intent)
         }
-        setContent { LazyMusicTheme { Shell() } }
+        setContent {
+            LazyMusicTheme {
+                Shell()
+                // Поверх всего: оболочка под ней помнит, где были
+                Studio.session?.let { StudioScreen(it, host) }
+            }
+        }
+    }
+
+    /** Поворот, тему и шрифт экран переживает сам (манифест) — не теряя, где были. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     /** Ссылка пришла в уже открытое приложение (singleTask). */
@@ -302,7 +319,7 @@ class MainActivity : ComponentActivity() {
         // Ввоз идёт до появления экрана, поэтому сказать о нём можно
         // только здесь — и только раз
         if (Import.arrived > 0) {
-            status = tr("Ввезено треков: {число}", "число" to Import.arrived)
+            Plaques.toast(tr("Ввезено треков: {число}", "число" to Import.arrived))
             Import.clear()
             revision++
         }
@@ -328,7 +345,9 @@ class MainActivity : ComponentActivity() {
         }
         tab = Tab.SEARCH
         val q = query.trim()
-        if (Links.videoIdFrom(q) != null || Links.playlistIdFrom(q) != null || Yandex.link(q) != null || Spotify.link(q) != null) {
+        // Голый номер ролика — только в поле ссылки: «radioactive» — тоже 11 букв
+        val link = q.any { it == '/' || it == '.' }
+        if (link && Links.videoIdFrom(q) != null || Links.playlistIdFrom(q) != null || Yandex.link(q) != null || Spotify.link(q) != null) {
             // Вставили ссылку — открываем её, а не ищем
             playlistUrl = q
             query = ""
@@ -354,7 +373,7 @@ class MainActivity : ComponentActivity() {
     /** Открывает адрес в браузере — для подсказки, где взять ключ. */
     private fun openInBrowser(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { status = tr("не нашлось, чем открыть ссылку") }
+            .onFailure { Plaques.toast(tr("не нашлось, чем открыть ссылку")) }
     }
 
     /**
@@ -420,7 +439,7 @@ class MainActivity : ComponentActivity() {
                 bytes
             }
             refreshCache()
-            status = tr("кэш очищен, освободилось {МБ} МБ", "МБ" to (freed / (1024 * 1024)))
+            Plaques.toast(tr("кэш очищен, освободилось {МБ} МБ", "МБ" to (freed / (1024 * 1024))))
         }
     }
 
@@ -454,9 +473,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val ids = withContext(Dispatchers.IO) {
                 Cache.dir(this@MainActivity).listFiles()
-                    ?.filter { it.isFile && it.name != "api-key.txt" }
+                    // Недокачанное и отложенное — не треки
+                    ?.filter { it.isFile && it.extension.lowercase() !in setOf("part", "tmp", "txt", "json", "bad") }
                     ?.sortedByDescending { it.lastModified() }
                     ?.mapNotNull { it.name.substringBeforeLast('.', "").takeIf(String::isNotBlank) }
+                    ?.distinct()
                     .orEmpty()
             }
             cachedIds = ids.toSet()
@@ -528,7 +549,8 @@ class MainActivity : ComponentActivity() {
         work(tr("ищу «{запрос}»…", "запрос" to q), Job.SEARCH) {
             val found = YouTubeApi.search(q)
             if (found.tracks.isEmpty()) error(tr("ничего не нашлось"))
-            results = found.tracks
+            results = found.tracks.distinctBy { it.id }
+            searched = q
             resultsTitle = tr("Поиск: {запрос}", "запрос" to q)
             this@MainActivity.found = Found.SEARCH
             searchPage = found.nextPage
@@ -564,14 +586,14 @@ class MainActivity : ComponentActivity() {
      * её надо по нажатию, а не оттого, что список случайно долистали.
      */
     private fun loadMore() {
-        val q = query.trim()
+        // То, что искали, а не то, что с тех пор набрали в поле
+        val q = searched
         val page = searchPage ?: return
-        if (q.isEmpty()) return
         work(tr("догружаю…"), Job.MORE) {
             val found = YouTubeApi.search(q, page)
             // Повторы бывают: страницы у API слегка перекрываются
             val known = results.mapTo(HashSet()) { it.id }
-            val fresh = found.tracks.filterNot { it.id in known }
+            val fresh = found.tracks.filter { known.add(it.id) }
             results = results + fresh
             searchPage = found.nextPage
             if (fresh.isEmpty()) tr("новых находок нет") else tr("добавлено: {число}", "число" to fresh.size)
@@ -597,6 +619,7 @@ class MainActivity : ComponentActivity() {
         if (playlistId != null && Settings.hasApiKey) {
             results = emptyList()
             resultsTitle = ""
+            searchPage = null
             work(tr("открываю плейлист…"), Job.PLAYLIST) {
                 val loaded = YouTubeApi.playlistItems(playlistId)
                 if (loaded.isEmpty()) error(tr("в плейлисте нет доступных треков"))
@@ -612,6 +635,7 @@ class MainActivity : ComponentActivity() {
             work(tr("открываю ролик…"), Job.PLAYLIST) {
                 val track = Links.track(this@MainActivity, videoId)
                 results = listOf(track)
+                searchPage = null
                 resultsTitle = tr("По ссылке")
                 found = Found.LINK
                 host.play(listOf(track), 0)
@@ -653,15 +677,24 @@ class MainActivity : ComponentActivity() {
      * thread». Долгая работа уходит в фон внутри себя: [YouTubeApi] и [Radio]
      * сами переключаются на [Dispatchers.IO].
      */
+    private var working: kotlinx.coroutines.Job? = null
+
     private fun work(pending: String, kind: Job, block: suspend () -> String) {
-        if (busy) return
+        // Новый поиск или ссылка отменяют прежнее: человек уже ждёт другого
+        if (busy && kind != Job.SEARCH && kind != Job.PLAYLIST) return
+        working?.cancel()
         busy = true
         job = kind
         status = pending
-        lifecycleScope.launch {
+        working = lifecycleScope.launch {
             val started = SystemClock.elapsedRealtime()
-            val outcome = runCatching { block() }
-                .getOrElse { it.message ?: it::class.simpleName.orEmpty() }
+            val outcome = try {
+                block()
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                t.message ?: t::class.simpleName.orEmpty()
+            }
 
             // Поиск нередко отвечает за треть секунды. Без этой задержки
             // кружок моргает быстрее, чем глаз успевает заметить, и человек
@@ -966,6 +999,8 @@ class MainActivity : ComponentActivity() {
             val track = opening ?: return@LaunchedEffect
             if (!host.connected) return@LaunchedEffect
             opening = null
+            // Мастерская лежит поверх всего; с несохранённым — остаётся
+            if (Studio.session?.safe == true) Studio.close()
             host.play(listOf(track), 0)
             goNow()
         }
@@ -1276,7 +1311,7 @@ class MainActivity : ComponentActivity() {
                             error = Hub.pair(pc, code)
                             working = false
                             if (error == null) {
-                                status = tr("Сопряжено с «{имя компьютера}» — свожу библиотеку", "имя компьютера" to Settings.hubName)
+                                Plaques.toast(tr("Сопряжено с «{имя компьютера}» — свожу библиотеку", "имя компьютера" to Settings.hubName))
                                 onClose()
                             }
                         }
@@ -1306,11 +1341,12 @@ class MainActivity : ComponentActivity() {
             Switch(
                 checked = on,
                 onCheckedChange = { want ->
-                    on = want
-                    Settings.shareLibrary = want
-                    if (want) {
-                        if (!Share.start()) status = tr("Порт {порт} занят — раздача не включилась", "порт" to Share.PORT)
-                    } else Share.stop()
+                    if (want && !Share.start()) Plaques.toast(tr("Порт {порт} занят — раздача не включилась", "порт" to Share.PORT))
+                    else {
+                        on = want
+                        Settings.shareLibrary = want
+                        if (!want) Share.stop()
+                    }
                 }
             )
             Spacer(Modifier.width(12.dp))

@@ -314,18 +314,7 @@ object YandexImport {
 
     private suspend fun save() {
         if (!::file.isInitialized) return
-        val text = dump(tasks)
-        withContext(Dispatchers.IO) {
-            val af = AtomicFile(file)
-            val out = af.startWrite()
-            try {
-                out.write(text.toByteArray(Charsets.UTF_8))
-                af.finishWrite(out)
-            } catch (t: Throwable) {
-                af.failWrite(out)
-                Log.w(TAG, "импорт: не сохранился", t)
-            }
-        }
+        Files.later(file, dump(tasks))
     }
 
     fun dump(list: List<Task>): String = JSONArray().apply {

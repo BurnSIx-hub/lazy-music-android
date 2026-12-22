@@ -97,7 +97,7 @@ private fun LyricsBody(host: PlayerHost, track: Track) {
     LaunchedEffect(track.id, known) {
         if (!known) return@LaunchedEffect
         look = Look.Waiting
-        look = runCatching { Lyrics.find(context, track, host.duration) }
+        look = runCatching { Lyrics.find(context, track, host.sourceDuration) }
             .onFailure { Diag.w("текст не нашёлся: ${Diag.chain(it)}") }
             .getOrNull()?.let { Look.Ready(it) } ?: Look.Missing
     }
@@ -130,7 +130,7 @@ private fun Synced(host: PlayerHost, found: Lyrics.Found) {
         host.refreshPosition()
     }
     // Строку подсвечиваем чуть раньше: глаз читает с опережением
-    val now = Lyrics.current(found.lines, host.position + 250)
+    val now = Lyrics.current(found.lines, host.sourcePosition + 250)
     val list = rememberLazyListState()
     // Человек листает сам — три секунды не мешаем
     var touched by remember { mutableLongStateOf(0L) }
@@ -166,7 +166,7 @@ private fun Synced(host: PlayerHost, found: Lyrics.Found) {
                     lineHeight = 28.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Fonts.display,
-                    modifier = Modifier.fillMaxWidth().clickable { line.ms?.let(host::seekTo) }
+                    modifier = Modifier.fillMaxWidth().clickable { line.ms?.let(host::seekToSource) }
                 )
             }
             item { Source(found.source) }

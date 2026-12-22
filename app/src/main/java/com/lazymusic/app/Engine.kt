@@ -298,10 +298,16 @@ object Engine {
 
         // Сеть позади — дальше только диск и один запуск Python, так что
         // замок держится секунды, а не «пока GitHub не ответит»
+        // Спрашиваем, а не встаём в очередь: за ждущим писателем замок не
+        // пускает новых читателей, и нажатый трек молчал бы до минуты
         val swap = gate.writeLock()
-        if (!swap.tryLock(SWAP_WAIT_S, TimeUnit.SECONDS)) {
-            fresh.delete()
-            return Outcome.Busy
+        val until = System.currentTimeMillis() + SWAP_WAIT_S * 1000
+        while (!swap.tryLock()) {
+            if (System.currentTimeMillis() > until) {
+                fresh.delete()
+                return Outcome.Busy
+            }
+            Thread.sleep(100)
         }
         try {
             if (binary.isFile) binary.copyTo(previous, overwrite = true)
