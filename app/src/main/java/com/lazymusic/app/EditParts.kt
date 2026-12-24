@@ -57,7 +57,7 @@ object EditParts {
                 state.optBoolean("done") -> return
                 state.optString("error").isNotEmpty() -> throw IOException(
                     when (val e = state.optString("error")) {
-                        "no-demucs" -> tr("на компьютере не скачан Demucs — он ставится в «Мастерской» или кнопкой «Убрать голос»")
+                        "no-demucs" -> tr("на компьютере не скачан Demucs — он ставится в «Мастерской»")
                         else -> e
                     }
                 )

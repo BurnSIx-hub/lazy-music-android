@@ -458,7 +458,6 @@
  "компьютер не отвечает": "the computer is not responding",
  "конец": "end",
  "кэш очищен, освободилось {МБ} МБ": "cache cleared, {МБ} MB freed",
- "на компьютере не скачан Demucs — он ставится в «Мастерской» или кнопкой «Убрать голос»": "Demucs is not installed on the computer — install it in the Workshop or with the “Remove vocals” button",
  "на телефоне мало места": "not enough space on the phone",
  "найдено: {число}": "found: {число}",
  "не вышло: {причина}": "failed: {причина}",
@@ -514,5 +513,9 @@
  "эквалайзер": "equalizer",
  "это плейлист, а для плейлистов нужен ключ API — задайте его в настройках": "this is a playlist, and playlists need an API key — set it in Settings",
  "эхо": "reverb",
- "№1": "#1"
+ "№1": "#1",
+ "без голоса": "no vocals",
+ "минус": "instrumental",
+ "Убрать голос": "Remove vocals",
+ "на компьютере не скачан Demucs — он ставится в «Мастерской»": "Demucs is not downloaded on the computer: install it in the Workshop"
 }

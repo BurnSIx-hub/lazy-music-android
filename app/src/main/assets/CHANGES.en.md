@@ -4,6 +4,11 @@ English version of CHANGES.md: the "What's new?" card shows it when the app
 is in English. Same versions, same order; a version missing here falls back
 to the Russian section.
 
+## 1.16.1
+
+- Added “Remove vocals” to the Workshop: the computer splits the track and the phone picks up the result
+- Fixed cancelling while the stems are already downloading from the computer
+
 ## 1.16.0
 
 - Added the Workshop: trim a track, loop it without a click, change the speed and pitch. Edits are shared with the computer, which also helps change the volume of vocals, bass and drums

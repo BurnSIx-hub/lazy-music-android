@@ -408,7 +408,7 @@ object Edits {
         if (!Recipe.near(r.speed, 1.0)) tr("скорость {проценты}%", "проценты" to (r.speed * 100).roundToInt()) else null,
         if (!r.tape && !Recipe.near(r.pitch, 0.0)) tr("тон {полутоны}", "полутоны" to signed(r.pitch)) else null,
         if (r.echo > 0) tr("эхо") else null,
-        if (r.touchedParts != null) tr("громкость частей") else null
+        if (r.voiceless) tr("без голоса") else if (r.touchedParts != null) tr("громкость частей") else null
     ).joinToString(", ")
 
     /** «+3», «−1.5», «0». */

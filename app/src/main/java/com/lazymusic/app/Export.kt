@@ -46,11 +46,11 @@ object Export {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Исполнитель — Название (с правками, эквалайзер).m4a */
-    private fun fileName(track: Track, edit: Boolean, eq: Boolean): String {
+    private fun fileName(track: Track, edit: Recipe?, eq: Boolean): String {
         val artist = artistOf(track.artist)
         val base = if (artist.isNotBlank() && !track.title.lowercase().contains(artist.lowercase()))
             "$artist — ${track.title}" else track.title
-        val marks = listOfNotNull(if (edit) tr("с правками") else null, if (eq) tr("эквалайзер") else null)
+        val marks = listOfNotNull(edit?.let { if (it.instrumental) tr("минус") else tr("с правками") }, if (eq) tr("эквалайзер") else null)
         val name = base + if (marks.isEmpty()) "" else marks.joinToString(", ", " (", ")")
         return name.replace(Regex("[<>:\"/\\\\|?*\\u0000-\\u001f]"), " ").replace(Regex("\\s+"), " ").trim()
             .take(150).ifBlank { "трек" } + ".m4a"
@@ -66,7 +66,7 @@ object Export {
     ) {
         val app = context.applicationContext
         val params = if (eq) Eq.params else Eq.Params(null)
-        val name = fileName(track, edit != null, params.gains != null)
+        val name = fileName(track, edit, params.gains != null)
         val plaque = Plaques.notice(tr("Скачивание «{название трека}»…", "название трека" to track.title), tr("Беру звук"))
         plaque.progress = 0f
         fun tell(share: Float, stage: String? = null) {

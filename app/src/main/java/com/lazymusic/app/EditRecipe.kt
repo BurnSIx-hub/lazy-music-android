@@ -43,6 +43,13 @@ data class Recipe(
     /** Громкость частей, если хоть одна тронута. */
     val touchedParts: List<Double>? get() = parts?.takeIf { p -> p.any { !near(it, 1.0) } }
 
+    /** Тронут только голос, и он убран совсем. */
+    val voiceless: Boolean
+        get() = touchedParts?.withIndex()?.all { (i, v) -> near(v, if (i == VOCALS) 0.0 else 1.0) } == true
+
+    /** Убран голос, а больше ничего не тронуто — это минусовка. */
+    val instrumental: Boolean get() = voiceless && copy(parts = null).blank
+
     /** Рецепт ничего не меняет. */
     val blank: Boolean
         get() = !(a > 0) && b == null && !(fi > 0) && !(fo > 0) && !loop && near(speed, 1.0) &&

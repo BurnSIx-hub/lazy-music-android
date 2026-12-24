@@ -377,6 +377,14 @@ private fun Speed(s: StudioSession) = Part(tr("Скорость и тон")) {
 @Composable
 private fun Parts(s: StudioSession) = Part(tr("Части трека")) {
     val share = s.splitting
+    val voice = tr("Убрать голос")
+    Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(voice, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(
+            s.voiceOff, onCheckedChange = s::voice, enabled = Hub.paired || s.parts != null || s.voiceOff,
+            modifier = Modifier.semantics { contentDescription = voice }
+        )
+    }
     when {
         share != null -> {
             Tip(tr("Компьютер делит трек на части: {проценты}", "проценты" to percent(share.toDouble())))

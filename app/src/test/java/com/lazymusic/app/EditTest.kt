@@ -299,6 +299,16 @@ class EditTest {
 
     /** Правки телефона и компьютера: главнее последняя, убранное не воскресает. */
     @Test
+    fun voiceless() {
+        fun r(vararg v: Double) = Recipe(parts = v.toList())
+        assertTrue(r(1.0, 1.0, 1.0, 0.0).run { voiceless && instrumental })
+        // Ещё и обрезан — голоса нет, но это уже правка, а не минусовка
+        assertTrue(r(1.0, 1.0, 1.0, 0.0).copy(a = 2.0).run { voiceless && !instrumental })
+        assertTrue(listOf(Recipe(), r(1.0, 1.0, 1.0, 1.0), r(1.0, 1.0, 1.0, 0.5), r(0.5, 1.0, 1.0, 0.0), r(0.0, 1.0, 1.0, 1.0))
+            .none { it.voiceless || it.instrumental })
+    }
+
+    @Test
     fun mergeEdits() {
         fun id(c: Char) = "$c".repeat(11)
         fun r(speed: Double, at: Long) = Recipe(speed = speed, at = at)

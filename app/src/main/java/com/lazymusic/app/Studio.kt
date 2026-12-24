@@ -67,6 +67,9 @@ class StudioSession(private val app: Context, val track: Track) {
 
     /** Доли хода; null — не идёт. */
     var splitting by mutableStateOf<Float?>(null); private set
+    private var division: Job? = null
+    /** Разделится — сразу убрать голос. */
+    private var mute by mutableStateOf(false)
     var saving by mutableStateOf<Float?>(null); private set
 
     var finding by mutableStateOf(false); private set
@@ -159,6 +162,16 @@ class StudioSession(private val app: Context, val track: Track) {
     }
 
     fun part(i: Int, v: Double) = tune { copy(parts = (parts ?: List(4) { 1.0 }).mapIndexed { k, x -> if (k == i) v else x }) }
+
+    /** «Убрать голос»: он убран или уйдёт, как только трек разделится. */
+    val voiceOff: Boolean get() = mute || (recipe.parts?.getOrNull(Recipe.VOCALS) ?: 1.0) < 1e-3
+
+    /** Ползунок голоса — в ноль или обратно. Частей ещё нет — сначала разделить. */
+    fun voice(off: Boolean) {
+        if (splitting != null) mute = off
+        else if (off && parts == null) { mute = true; split() }
+        else part(Recipe.VOCALS, if (off) 0.0 else 1.0)
+    }
 
     /** Границы громкой части: тишина в начале и в конце — прочь. */
     fun cutSilence() {
@@ -269,7 +282,7 @@ class StudioSession(private val app: Context, val track: Track) {
     fun split() {
         if (splitting != null) return
         splitting = 0f
-        scope.launch {
+        division = scope.launch {
             try {
                 val got = withContext(Dispatchers.IO) {
                     EditParts.saved(app, track.id) ?: run {
@@ -279,6 +292,7 @@ class StudioSession(private val app: Context, val track: Track) {
                     } ?: throw java.io.IOException(tr("компьютер не отвечает"))
                 }
                 parts = got
+                if (mute) part(Recipe.VOCALS, 0.0)
                 if (live) again(0)
             } catch (e: CancellationException) {
                 throw e
@@ -288,11 +302,17 @@ class StudioSession(private val app: Context, val track: Track) {
                 Plaques.toast(tr("Не вышло разделить трек: {причина}", "причина" to (t.message ?: t::class.simpleName)), ms = 6_000)
             } finally {
                 splitting = null
+                mute = false
             }
         }
     }
 
-    fun cancelSplit() = Hub.partsCancel(track.id)
+    /** Компьютер бросает делить, а забирать готовое бросаем сами. */
+    fun cancelSplit() {
+        mute = false
+        division?.cancel()
+        Hub.partsCancel(track.id)
+    }
 
     // ── Сохранение ───────────────────────────────────────────────────────────
 
@@ -328,6 +348,7 @@ class StudioSession(private val app: Context, val track: Track) {
     fun revert() {
         pause()
         search?.cancel()
+        mute = false
         recipe = Recipe(dur = dur)
         at = 0.0
         from = 0.0
